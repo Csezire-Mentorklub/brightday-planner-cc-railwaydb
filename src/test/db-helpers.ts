@@ -1,14 +1,31 @@
-// A fresh in-memory database for a test file, migrated like production.
+// A fresh in-memory database for a test file, migrated like production. It is reached the
+// way Railway's Postgres is, through postgres.js over the Postgres protocol (PGlite behind a
+// local socket), so the tests also cover how that driver sends values.
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { sql } from "drizzle-orm";
 
-import { connectPglite, setConnectionForTests } from "@/lib/db/client.server";
+import { connectPostgres, setConnectionForTests } from "@/lib/db/client.server";
 import { readMigrationFiles, runMigrations } from "@/lib/db/migrate.server";
 
 export async function freshDatabase() {
-  const connection = await connectPglite();
+  const pglite = await PGlite.create();
+  const server = new PGLiteSocketServer({ db: pglite, host: "127.0.0.1", port: 0 });
+  await server.start();
+  const address = server.getServerConn();
+  // PGlite serves one session at a time.
+  process.env["DATABASE_POOL_SIZE"] = "1";
+  const connection = await connectPostgres(`postgres://postgres:postgres@${address}/postgres`);
   await runMigrations(connection.migrationTarget, await readMigrationFiles());
   setConnectionForTests(connection);
-  return connection;
+  return {
+    ...connection,
+    async close() {
+      await connection.close();
+      await server.stop();
+      await pglite.close();
+    },
+  };
 }
 
 /** A user as the sign-in library would create one (the trigger adds the profile). */

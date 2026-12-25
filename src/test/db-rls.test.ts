@@ -7,7 +7,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { asService, asUser } from "@/lib/db/client.server";
 import { deleteUserAccount } from "@/lib/account.server";
 import { lists, profiles, subtasks, taskSeries, tasks, timeBlocks, users } from "@/lib/db/schema";
-import { createTask, readListTasks } from "@/lib/todo-data.server";
+import {
+  createBlocks,
+  createTask,
+  readBlocksFrom,
+  readListTasks,
+  readProfile,
+  updateProfile,
+} from "@/lib/todo-data.server";
 
 import { createUser, freshDatabase } from "./db-helpers";
 
@@ -125,5 +132,40 @@ describe("row-level security on the own database", () => {
       ...(await tx.select().from(timeBlocks).where(eq(timeBlocks.user_id, carol))),
     ]);
     expect(left).toEqual([]);
+  });
+
+  it("saves the profile's settings and planned blocks through the production driver", async () => {
+    const week = Array.from({ length: 7 }, (_, i) => ({ on: i < 5, start: "09:00", end: "17:00" }));
+    await asUser(alice, (tx) =>
+      updateProfile(tx, alice, { availability: week, time_zone: "Europe/Budapest" }),
+    );
+    const profile = await asUser(alice, (tx) => readProfile(tx, alice));
+    expect(profile?.availability).toEqual(week);
+
+    const [list] = await asUser(alice, (tx) => tx.insert(lists).values({ name: "P" }).returning());
+    await asUser(alice, (tx) =>
+      createTask(tx, alice, {
+        task: {
+          title: "Plan",
+          list_id: list!.id,
+          deadline_date: "2026-12-30",
+          deadline_time: "10:30",
+        },
+        repeat: null,
+      }),
+    );
+    const [task] = await asUser(alice, (tx) => readListTasks(tx, list!.id));
+    expect(task?.deadline_time?.slice(0, 5)).toBe("10:30");
+    await asUser(alice, (tx) =>
+      createBlocks(tx, [
+        {
+          task_id: task!.id,
+          start_at: "2026-12-29T09:00:00.000Z",
+          end_at: "2026-12-29T10:00:00.000Z",
+        },
+      ]),
+    );
+    const blocks = await asUser(alice, (tx) => readBlocksFrom(tx, "2026-12-28T00:00:00.000Z"));
+    expect(blocks.map((b) => b.start_at)).toContain("2026-12-29T09:00:00.000Z");
   });
 });

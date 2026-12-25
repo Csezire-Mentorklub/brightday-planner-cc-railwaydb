@@ -42,7 +42,12 @@ export function toIsoTimestamp(value: unknown): string {
 const timestamptz = customType<{ data: string; driverData: string | Date }>({
   dataType: () => "timestamp with time zone",
   fromDriver: toIsoTimestamp,
-  toDriver: (value) => value,
+  // Better Auth hands over Date objects; postgres.js (through Drizzle) sends values as they are.
+  // The type says string, but at run time it may be a Date.
+  toDriver: (value) => {
+    const given: unknown = value;
+    return given instanceof Date ? given.toISOString() : value;
+  },
 });
 
 const day = (name: string) => date(name, { mode: "string" });
