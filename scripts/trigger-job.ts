@@ -3,8 +3,8 @@
 // https://<address>/api/public/jobs/daily-summary, and CRON_SECRET. A failed call exits
 // non-zero, so the failure shows in the cron service's run log.
 //
-// Not scheduled yet: the shared Supabase project's pg_cron calls the Vercel variant, and
-// only one variant may send the daily summary.
+// Two cron services: daily-summary every hour ("0 * * * *") and google-calendar-channels
+// once a day. Railway cron schedules are in UTC.
 
 const jobUrl = process.env["JOB_URL"];
 const secret = process.env["CRON_SECRET"];

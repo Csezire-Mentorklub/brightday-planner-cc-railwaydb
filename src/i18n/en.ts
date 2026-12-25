@@ -233,6 +233,18 @@ export const en = {
     "You get this email because the daily summary is turned on in your Teendők settings.",
   "email.unsubscribe": "Stop the daily summary emails",
 
+  "authEmail.verifySubject": "Confirm your email address for Teendők",
+  "authEmail.verifyHeading": "Confirm your email address",
+  "authEmail.verifyLead":
+    "Tap the button to confirm your address and finish creating your Teendők account.",
+  "authEmail.verifyButton": "Confirm my address",
+  "authEmail.resetSubject": "Set a new Teendők password",
+  "authEmail.resetHeading": "Set a new password",
+  "authEmail.resetLead": "Tap the button to choose a new password for your Teendők account.",
+  "authEmail.resetButton": "Choose a new password",
+  "authEmail.expires": "The link works once, for one hour.",
+  "authEmail.notYou": "If you did not ask for this, ignore this email: nothing changes.",
+
   "unsubscribe.title": "Stop the daily summary",
   "unsubscribe.text":
     "You will no longer get the daily summary email. You can turn it back on any time in the settings.",
@@ -327,23 +339,18 @@ export const en = {
   "settings.googleUnavailable": "Google Calendar can't be reached right now.",
   "settings.password": "Password",
   "settings.passwordSetHelp":
-    "You signed in with Google, so your account may not have a password yet. Set one to also sign in with your email address and password.",
+    "You signed in with Google, so your account has no password yet. We will email you a link: open it to choose a password, and then you can also sign in with your email address.",
   "settings.passwordChangeHelp": "Change the password you use to sign in with your email address.",
   "settings.currentPassword": "Current password",
   "settings.confirmPassword": "New password again",
-  "settings.passwordSetBtn": "Set password",
+  "settings.passwordSetBtn": "Email me the link",
   "settings.passwordChangeBtn": "Change password",
   "settings.currentMissing": "Enter your current password.",
   "settings.currentWrong": "Your current password is wrong.",
   "settings.passwordMismatch": "The two new passwords don't match.",
   "settings.passwordSame": "The new password must be different from the current one.",
-  "settings.passwordSaved":
-    "Password saved. You can now sign in with your email address and this password.",
-  "settings.reauthHelp":
-    "For your security we've emailed you a confirmation code. Enter it to save the new password.",
-  "settings.reauthCode": "Confirmation code",
-  "settings.reauthBtn": "Confirm and save",
-  "settings.reauthWrong": "This code is wrong or has expired. Try saving again for a new code.",
+  "settings.passwordLinkSent":
+    "Sent. Open the link in the email we sent to {email} to choose your password.",
 } as const;
 
 export type TranslationKey = keyof typeof en;

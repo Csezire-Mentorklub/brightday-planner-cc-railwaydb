@@ -4,7 +4,7 @@ import { ArrowDownWideNarrow, GraduationCap, Palette } from "lucide-react";
 
 import { LogoMark } from "@/components/todo/Logo";
 import { useI18n } from "@/i18n";
-import { supabase } from "@/integrations/supabase/client";
+import { authClient } from "@/lib/auth-client";
 
 const description =
   "Make colorful lists, add tasks in seconds, and let Teendők sort them by importance and deadline. Free, in Hungarian and English.";
@@ -27,15 +27,10 @@ function Landing() {
   const { t } = useI18n();
   const navigate = useNavigate();
 
-  // Signed-in visitors go straight to their lists. A password reset link that lands
-  // here (when the reset page is not an allowed return address) signs the visitor in
-  // for recovery: send them on to choose a new password instead. The root layout also
-  // does this on the recovery event, in case the address was already cleared.
+  // Signed-in visitors go straight to their lists.
   useEffect(() => {
-    const recovering = window.location.hash.includes("type=recovery");
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!data.session) return;
-      void navigate({ to: recovering ? "/reset-password" : "/lists", replace: true });
+    void authClient.getSession().then(({ data }) => {
+      if (data?.user) void navigate({ to: "/lists", replace: true });
     });
   }, [navigate]);
 

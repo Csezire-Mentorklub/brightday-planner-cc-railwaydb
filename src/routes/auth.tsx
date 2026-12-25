@@ -8,9 +8,9 @@ import { fieldClass } from "@/components/todo/fields";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useI18n, type TranslationKey } from "@/i18n";
-import { supabase } from "@/integrations/supabase/client";
-import { MIN_PASSWORD_LENGTH, newPasswordRefusal, weakPasswordKeys } from "@/lib/password";
+import { useI18n } from "@/i18n";
+import { authClient } from "@/lib/auth-client";
+import { authErrorKeys, MIN_PASSWORD_LENGTH, newPasswordRefusal } from "@/lib/password";
 import { cn } from "@/lib/utils";
 
 type Mode = "signin" | "signup" | "forgot";
@@ -37,15 +37,6 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-function errorKey(message: string): TranslationKey {
-  const m = message.toLowerCase();
-  if (m.includes("invalid login")) return "auth.errInvalid";
-  if (m.includes("not confirmed")) return "auth.errNotConfirmed";
-  if (m.includes("already registered") || m.includes("already exists")) return "auth.errExists";
-  if (m.includes("password")) return "auth.errWeak";
-  return "common.errorGeneric";
-}
-
 function AuthPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -58,8 +49,8 @@ function AuthPage() {
   const [notice, setNotice] = useState<"confirm" | "reset" | null>(null);
 
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data }) => {
-      if (data.session) void navigate({ to: "/lists", replace: true });
+    void authClient.getSession().then(({ data }) => {
+      if (data?.user) void navigate({ to: "/lists", replace: true });
     });
   }, [navigate]);
 
@@ -69,40 +60,38 @@ function AuthPage() {
     setNotice(null);
   }
 
+  /** The server's reasons for refusing, in the page's language. */
+  function messageFor(err: { code?: string | undefined; reasons?: unknown }): string {
+    return authErrorKeys(err)
+      .map((key) => t(key))
+      .join(" ");
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
       if (mode === "signin") {
-        const { error: err } = await supabase.auth.signInWithPassword({ email, password });
-        if (err) return setError(t(errorKey(err.message)));
+        const { error: err } = await authClient.signIn.email({ email, password });
+        if (err) return setError(messageFor(err));
         await navigate({ to: "/lists", replace: true });
       } else if (mode === "signup") {
         const refusal = await newPasswordRefusal(password);
         if (refusal) return setError(t(refusal));
-        const { data, error: err } = await supabase.auth.signUp({
+        // The confirmation link signs the new user in and opens their lists.
+        const { error: err } = await authClient.signUp.email({
           email,
           password,
-          options: { emailRedirectTo: window.location.origin },
+          name: "",
+          callbackURL: "/lists",
         });
-        if (err) {
-          // The server names why it refused the password; say exactly that.
-          if (err.code === "weak_password") {
-            const reasons = "reasons" in err ? err.reasons : undefined;
-            return setError(
-              weakPasswordKeys(reasons)
-                .map((key) => t(key))
-                .join(" "),
-            );
-          }
-          return setError(t(errorKey(err.message)));
-        }
-        if (data.session) await navigate({ to: "/lists", replace: true });
-        else setNotice("confirm");
+        if (err) return setError(messageFor(err));
+        setNotice("confirm");
       } else {
-        const { error: err } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/reset-password`,
+        const { error: err } = await authClient.requestPasswordReset({
+          email,
+          redirectTo: "/reset-password",
         });
         if (err) return setError(t("common.errorGeneric"));
         setNotice("reset");
@@ -119,11 +108,12 @@ function AuthPage() {
     setError(null);
     setBusy(true);
     try {
-      // Supabase sends the browser to Google and back to the app's origin; the
-      // landing page picks up the session from the returned address.
-      const { error } = await supabase.auth.signInWithOAuth({
+      // The server sends the browser to Google and back to /api/auth/callback/google,
+      // which signs the user in and opens their lists.
+      const { error } = await authClient.signIn.social({
         provider: "google",
-        options: { redirectTo: window.location.origin },
+        callbackURL: "/lists",
+        errorCallbackURL: "/auth",
       });
       if (error) return setError(t("auth.errGoogle"));
     } catch (err) {

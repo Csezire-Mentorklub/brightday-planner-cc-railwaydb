@@ -5,9 +5,8 @@
 // and no event content, time or ID is ever stored or logged.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 
-import type { Database } from "@/integrations/supabase/types";
 import { appOriginFor } from "@/lib/app-origin";
 import {
   deleteConnectionKeyForUser,
@@ -16,6 +15,14 @@ import {
   markReconnectRequired,
 } from "@/lib/appUserConnections.server";
 import { decryptConnectionKey } from "@/lib/connectionKeyCrypto.server";
+import { asService } from "@/lib/db/client.server";
+import {
+  appUserConnections,
+  googleCalendarChannelsByApp as channels,
+  profiles,
+  tasks,
+  timeBlocks,
+} from "@/lib/db/schema";
 import {
   forgetGoogleAccessToken,
   GOOGLE_CALENDAR_SCOPE,
@@ -35,24 +42,22 @@ import {
   type RawGoogleEvent,
 } from "@/lib/google-events";
 import type { Interval } from "@/lib/planner";
+import { publishBlocksChanged } from "@/lib/live-events.server";
 import { safeTimeZone } from "@/lib/recurrence";
 
 export type { GoogleEvent };
 
 const GOOGLE_API = "https://www.googleapis.com";
-// SHARED DATABASE: other variants of the app use the same Supabase project. This variant
-// keeps its Google connection under its own connector_id and its push channels in
-// google_calendar_channels_by_app with APP_NAME, so it never touches the Vercel variant's
-// connection ("google_calendar") or its channel (google_calendar_channels). See migration 0013.
-export const GOOGLE_CALENDAR_ID = "google_calendar_railway";
-export const APP_NAME = "railway";
-const CHANNELS = "google_calendar_channels_by_app";
+// The connection is stored under this connector_id, and the push channel in
+// google_calendar_channels_by_app under APP_NAME (migration 0013; the table was made for
+// the shared database of the earlier variants, and one app name is all this one needs).
+export const GOOGLE_CALENDAR_ID = "google_calendar";
+export const APP_NAME = "railwaydb";
 export const GOOGLE_CALENDAR_SCOPES = [GOOGLE_CALENDAR_SCOPE];
 
 /** "busy" means Google kept asking us to slow down, even after retrying. */
 export type GoogleState = "connected" | "disconnected" | "reconnect" | "busy" | "error";
 
-type Db = SupabaseClient<Database>;
 type Outcome<T> = { state: "connected"; value: T } | { state: Exclude<GoogleState, "connected"> };
 
 const MAX_PAGES = 4;
@@ -63,11 +68,6 @@ const RENEW_BEFORE_MS = 2 * DAY;
 const MAX_RENEWALS = 100;
 const CHECK_STALE_MS = 60_000;
 const PUSH_PATH = "/api/public/google-calendar/push";
-
-async function admin() {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return supabaseAdmin;
-}
 
 /** One authorized request to the Google API, with a fresh access token. */
 async function send(refreshToken: string, path: string, init?: RequestInit): Promise<Response> {
@@ -168,9 +168,11 @@ async function fetchEvents(
   return { state: "connected", value: [...events.values()] };
 }
 
-async function timeZoneOf(db: Db, userId: string): Promise<string> {
-  const { data } = await db.from("profiles").select("time_zone").eq("id", userId).maybeSingle();
-  return safeTimeZone(data?.time_zone);
+async function timeZoneOf(userId: string): Promise<string> {
+  const [row] = await asService((tx) =>
+    tx.select({ time_zone: profiles.time_zone }).from(profiles).where(eq(profiles.id, userId)),
+  );
+  return safeTimeZone(row?.time_zone);
 }
 
 function chunks<T>(items: T[], size: number): T[][] {
@@ -179,13 +181,21 @@ function chunks<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+/** The user's planned blocks of open tasks that end after `fromIso`. */
+function openBlocksOf(userId: string, fromIso: string) {
+  return and(
+    eq(timeBlocks.user_id, userId),
+    eq(tasks.completed, false),
+    gt(timeBlocks.end_at, fromIso),
+  );
+}
+
 /**
  * Sets or clears the conflict flag on the user's future blocks of open tasks inside a
  * freshly fetched range. Only the flag is written; the events stay in memory.
  * Returns true when a flag changed.
  */
 async function reconcileConflicts(
-  db: Db,
   userId: string,
   fromMs: number,
   toMs: number,
@@ -194,19 +204,28 @@ async function reconcileConflicts(
   const now = Date.now();
   const from = Math.max(fromMs, now);
   if (toMs <= from) return false;
-  const { data: rows, error } = await db
-    .from("time_blocks")
-    .select("id, start_at, end_at, google_conflict_at, tasks!inner(completed)")
-    .eq("user_id", userId)
-    .eq("tasks.completed", false)
-    .gt("end_at", new Date(from).toISOString())
-    .lt("start_at", new Date(toMs).toISOString())
-    .order("start_at")
-    .limit(1000);
-  if (error) throw error;
+  const rows = await asService((tx) =>
+    tx
+      .select({
+        id: timeBlocks.id,
+        start_at: timeBlocks.start_at,
+        end_at: timeBlocks.end_at,
+        google_conflict_at: timeBlocks.google_conflict_at,
+      })
+      .from(timeBlocks)
+      .innerJoin(tasks, eq(timeBlocks.task_id, tasks.id))
+      .where(
+        and(
+          openBlocksOf(userId, new Date(from).toISOString()),
+          lt(timeBlocks.start_at, new Date(toMs).toISOString()),
+        ),
+      )
+      .orderBy(asc(timeBlocks.start_at))
+      .limit(1000),
+  );
   if (rows.length === 0) return false;
 
-  const zone = await timeZoneOf(db, userId);
+  const zone = await timeZoneOf(userId);
   const busy = events
     .map((event) => eventInterval(event, (date) => zonedDayStart(date, zone)))
     .filter((slot): slot is Interval => slot !== null);
@@ -223,23 +242,24 @@ async function reconcileConflicts(
     .filter((b) => !hit.has(b.id) && b.flagged && b.start >= from && b.end <= toMs)
     .map((b) => b.id);
 
-  for (const ids of chunks(flag, 100)) {
-    const { error: e } = await db
-      .from("time_blocks")
-      .update({ google_conflict_at: new Date().toISOString() })
-      .eq("user_id", userId)
-      .in("id", ids);
-    if (e) throw e;
-  }
-  for (const ids of chunks(clear, 100)) {
-    const { error: e } = await db
-      .from("time_blocks")
-      .update({ google_conflict_at: null })
-      .eq("user_id", userId)
-      .in("id", ids);
-    if (e) throw e;
-  }
-  return flag.length + clear.length > 0;
+  await asService(async (tx) => {
+    for (const ids of chunks(flag, 100)) {
+      await tx
+        .update(timeBlocks)
+        .set({ google_conflict_at: new Date().toISOString() })
+        .where(and(eq(timeBlocks.user_id, userId), inArray(timeBlocks.id, ids)));
+    }
+    for (const ids of chunks(clear, 100)) {
+      await tx
+        .update(timeBlocks)
+        .set({ google_conflict_at: null })
+        .where(and(eq(timeBlocks.user_id, userId), inArray(timeBlocks.id, ids)));
+    }
+  });
+  const changed = flag.length + clear.length > 0;
+  // Open pages of this user show the new flags at once (src/lib/live-events.server.ts).
+  if (changed) publishBlocksChanged(userId);
+  return changed;
 }
 
 /** Connection state from our own records: no request is sent to Google. */
@@ -254,7 +274,6 @@ export async function googleCalendarState(userId: string): Promise<GoogleState> 
  * Every fetch also checks the user's planned blocks in that range for overlaps.
  */
 export async function googleCalendarEvents(
-  db: Db,
   userId: string,
   from: string,
   to: string,
@@ -266,13 +285,7 @@ export async function googleCalendarEvents(
   if (result.state !== "connected") return { state: result.state, events: [], flagsChanged: false };
   let flagsChanged = false;
   try {
-    flagsChanged = await reconcileConflicts(
-      db,
-      userId,
-      Date.parse(from),
-      Date.parse(to),
-      result.value,
-    );
+    flagsChanged = await reconcileConflicts(userId, Date.parse(from), Date.parse(to), result.value);
   } catch (error) {
     console.error("Google Calendar: updating conflict flags failed", error);
   }
@@ -314,19 +327,25 @@ interface Channel {
   expiration?: string;
 }
 
+const thisApp = eq(channels.app, APP_NAME);
+
+async function channelOf(userId: string) {
+  const [row] = await asService((tx) =>
+    tx
+      .select({ channel_id: channels.channel_id, resource_id: channels.resource_id })
+      .from(channels)
+      .where(and(thisApp, eq(channels.user_id, userId))),
+  );
+  return row ?? null;
+}
+
 /** Creates the user's push channel (replacing and stopping an earlier one). */
 export async function startGoogleWatch(
   userId: string,
   key: string,
   address: string,
 ): Promise<boolean> {
-  const db = await admin();
-  const { data: old } = await db
-    .from(CHANNELS)
-    .select("channel_id, resource_id")
-    .eq("app", APP_NAME)
-    .eq("user_id", userId)
-    .maybeSingle();
+  const old = await channelOf(userId);
 
   const channelId = randomUUID();
   const token = randomBytes(32).toString("base64url");
@@ -346,22 +365,27 @@ export async function startGoogleWatch(
   const expiresMs = Number(created.value.expiration);
   if (!resourceId || !Number.isFinite(expiresMs)) return false;
 
-  const { error } = await db.from(CHANNELS).upsert(
-    {
-      app: APP_NAME,
-      user_id: userId,
-      channel_id: channelId,
-      resource_id: resourceId,
-      token_hash: hashPushToken(token),
-      expires_at: new Date(expiresMs).toISOString(),
-      checking_since: null,
-      check_again: false,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "app,user_id" },
-  );
-  if (error) {
-    console.error("Google Calendar: saving the push channel failed", error.message);
+  const row = {
+    channel_id: channelId,
+    resource_id: resourceId,
+    token_hash: hashPushToken(token),
+    expires_at: new Date(expiresMs).toISOString(),
+    checking_since: null,
+    check_again: false,
+    updated_at: new Date().toISOString(),
+  };
+  try {
+    await asService((tx) =>
+      tx
+        .insert(channels)
+        .values({ app: APP_NAME, user_id: userId, ...row })
+        .onConflictDoUpdate({ target: [channels.app, channels.user_id], set: row }),
+    );
+  } catch (error) {
+    console.error(
+      "Google Calendar: saving the push channel failed",
+      error instanceof Error ? error.message : error,
+    );
     await stopChannel(userId, key, channelId, resourceId);
     return false;
   }
@@ -374,23 +398,20 @@ async function checkFutureBlocks(userId: string): Promise<void> {
   const connection = await getConnectionForUser(userId, GOOGLE_CALENDAR_ID);
   if (!connection?.key || connection.reconnectRequired) return;
   const key = connection.key;
-  const db = await admin();
   const now = Date.now();
-  const future = () =>
-    db
-      .from("time_blocks")
-      .select("start_at, end_at, tasks!inner(completed)")
-      .eq("user_id", userId)
-      .eq("tasks.completed", false)
-      .gt("end_at", new Date(now).toISOString());
-  const [first, last] = await Promise.all([
-    future().order("start_at").limit(1),
-    future().order("end_at", { ascending: false }).limit(1),
-  ]);
-  if (first.error) throw first.error;
-  if (last.error) throw last.error;
-  const firstRow = first.data[0];
-  const lastRow = last.data[0];
+  const future = openBlocksOf(userId, new Date(now).toISOString());
+  const [firstRow, lastRow] = await asService(async (tx) => {
+    const span = { start_at: timeBlocks.start_at, end_at: timeBlocks.end_at };
+    const base = () =>
+      tx
+        .select(span)
+        .from(timeBlocks)
+        .innerJoin(tasks, eq(timeBlocks.task_id, tasks.id))
+        .where(future);
+    const [first] = await base().orderBy(asc(timeBlocks.start_at)).limit(1);
+    const [last] = await base().orderBy(desc(timeBlocks.end_at)).limit(1);
+    return [first, last] as const;
+  });
   if (!firstRow || !lastRow) return;
 
   const from = Math.max(now, Date.parse(firstRow.start_at));
@@ -402,7 +423,7 @@ async function checkFutureBlocks(userId: string): Promise<void> {
     new Date(to).toISOString(),
   );
   if (result.state === "connected") {
-    await reconcileConflicts(db, userId, from, to, result.value);
+    await reconcileConflicts(userId, from, to, result.value);
   } else if (result.state === "busy" || result.state === "error") {
     throw new Error(`Google Calendar check did not complete (${result.state})`);
   }
@@ -413,27 +434,25 @@ async function checkFutureBlocks(userId: string): Promise<void> {
  * running are merged: they only ask the running check to look once more.
  */
 async function recheckAfterPush(userId: string): Promise<void> {
-  const db = await admin();
+  const mine = and(thisApp, eq(channels.user_id, userId));
   for (let round = 0; round < 3; round++) {
     const stale = new Date(Date.now() - CHECK_STALE_MS).toISOString();
-    const { data: claimed, error } = await db
-      .from(CHANNELS)
-      .update({ checking_since: new Date().toISOString(), check_again: false })
-      .eq("app", APP_NAME)
-      .eq("user_id", userId)
-      .or(`checking_since.is.null,checking_since.lt."${stale}"`)
-      .select("user_id");
-    if (error) throw error;
+    const claimed = await asService((tx) =>
+      tx
+        .update(channels)
+        .set({ checking_since: new Date().toISOString(), check_again: false })
+        .where(and(mine, or(isNull(channels.checking_since), lt(channels.checking_since, stale))))
+        .returning({ user_id: channels.user_id }),
+    );
 
     if (claimed.length === 0) {
-      const { data: asked, error: askError } = await db
-        .from(CHANNELS)
-        .update({ check_again: true })
-        .eq("app", APP_NAME)
-        .eq("user_id", userId)
-        .gte("checking_since", stale)
-        .select("user_id");
-      if (askError) throw askError;
+      const asked = await asService((tx) =>
+        tx
+          .update(channels)
+          .set({ check_again: true })
+          .where(and(mine, gte(channels.checking_since, stale)))
+          .returning({ user_id: channels.user_id }),
+      );
       if (asked.length > 0) return;
       continue; // The running check just finished: take over.
     }
@@ -442,13 +461,14 @@ async function recheckAfterPush(userId: string): Promise<void> {
     try {
       await checkFutureBlocks(userId);
     } finally {
-      const { data: released } = await db
-        .from(CHANNELS)
-        .update({ checking_since: null })
-        .eq("app", APP_NAME)
-        .eq("user_id", userId)
-        .select("check_again");
-      again = released?.[0]?.check_again === true;
+      const released = await asService((tx) =>
+        tx
+          .update(channels)
+          .set({ checking_since: null })
+          .where(mine)
+          .returning({ check_again: channels.check_again }),
+      ).catch(() => []);
+      again = released[0]?.check_again === true;
     }
     if (!again) return;
   }
@@ -461,14 +481,23 @@ export async function handleGooglePush(input: {
   resourceId: string;
   state: string;
 }): Promise<number> {
-  const db = await admin();
-  const { data: channel, error } = await db
-    .from(CHANNELS)
-    .select("user_id, resource_id, token_hash")
-    .eq("app", APP_NAME)
-    .eq("channel_id", input.channelId)
-    .maybeSingle();
-  if (error) return 503;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!UUID.test(input.channelId)) return 404;
+  let channel: { user_id: string; resource_id: string; token_hash: string } | undefined;
+  try {
+    [channel] = await asService((tx) =>
+      tx
+        .select({
+          user_id: channels.user_id,
+          resource_id: channels.resource_id,
+          token_hash: channels.token_hash,
+        })
+        .from(channels)
+        .where(and(thisApp, eq(channels.channel_id, input.channelId))),
+    );
+  } catch {
+    return 503;
+  }
   if (!channel) return 404;
   if (!pushTokenMatches(channel.token_hash, input.token)) return 401;
   if (channel.resource_id !== input.resourceId) return 401;
@@ -485,35 +514,48 @@ export async function handleGooglePush(input: {
 
 /** Daily: renews channels that expire soon and creates missing ones. Counts only. */
 export async function renewGoogleChannels(address: string) {
-  const db = await admin();
   const result = { checked: 0, renewed: 0, failed: 0 };
   const limit = new Date(Date.now() + RENEW_BEFORE_MS).toISOString();
   let lastId: string | null = null;
   pages: for (;;) {
-    let query = db
-      .from("app_user_connections")
-      .select("user_id, connection_key_ciphertext")
-      .eq("connector_id", GOOGLE_CALENDAR_ID)
-      .eq("reconnect_required", false)
-      .order("user_id")
-      .limit(100);
-    if (lastId) query = query.gt("user_id", lastId);
-    const { data: connections, error } = await query;
-    if (error) throw error;
+    const after: string | null = lastId;
+    const connections: { user_id: string; connection_key_ciphertext: string }[] = await asService(
+      (tx) =>
+        tx
+          .select({
+            user_id: appUserConnections.user_id,
+            connection_key_ciphertext: appUserConnections.connection_key_ciphertext,
+          })
+          .from(appUserConnections)
+          .where(
+            and(
+              eq(appUserConnections.connector_id, GOOGLE_CALENDAR_ID),
+              eq(appUserConnections.reconnect_required, false),
+              after ? gt(appUserConnections.user_id, after) : undefined,
+            ),
+          )
+          .orderBy(asc(appUserConnections.user_id))
+          .limit(100),
+    );
     if (connections.length === 0) break;
     lastId = connections[connections.length - 1]?.user_id ?? null;
 
-    const { data: channels, error: channelError } = await db
-      .from(CHANNELS)
-      .select("user_id")
-      .eq("app", APP_NAME)
-      .in(
-        "user_id",
-        connections.map((c) => c.user_id),
-      )
-      .gte("expires_at", limit);
-    if (channelError) throw channelError;
-    const fresh = new Set(channels.map((c) => c.user_id));
+    const freshRows = await asService((tx) =>
+      tx
+        .select({ user_id: channels.user_id })
+        .from(channels)
+        .where(
+          and(
+            thisApp,
+            inArray(
+              channels.user_id,
+              connections.map((c) => c.user_id),
+            ),
+            gte(channels.expires_at, limit),
+          ),
+        ),
+    );
+    const fresh = new Set(freshRows.map((c) => c.user_id));
 
     for (const connection of connections) {
       result.checked += 1;
@@ -521,7 +563,6 @@ export async function renewGoogleChannels(address: string) {
       if (result.renewed + result.failed >= MAX_RENEWALS) break pages;
       try {
         const key = decryptConnectionKey(connection.connection_key_ciphertext);
-        if (key.startsWith("lovack_")) continue; // saved by the Lovable version: reconnect first
         const ok = await startGoogleWatch(connection.user_id, key, address);
         if (ok) result.renewed += 1;
         else result.failed += 1;
@@ -541,21 +582,10 @@ export function isAlreadyDisconnectedError(error: unknown): boolean {
 
 /** Stops the push channel, revokes the grant at Google and forgets both. */
 export async function disconnectGoogleCalendarFor(userId: string): Promise<void> {
-  const db = await admin();
   const key = await getConnectionKeyForUser(userId, GOOGLE_CALENDAR_ID);
-  const { data: channel } = await db
-    .from(CHANNELS)
-    .select("channel_id, resource_id")
-    .eq("app", APP_NAME)
-    .eq("user_id", userId)
-    .maybeSingle();
+  const channel = await channelOf(userId);
   if (key && channel) await stopChannel(userId, key, channel.channel_id, channel.resource_id);
-  const { error: channelError } = await db
-    .from(CHANNELS)
-    .delete()
-    .eq("app", APP_NAME)
-    .eq("user_id", userId);
-  if (channelError) throw channelError;
+  await asService((tx) => tx.delete(channels).where(and(thisApp, eq(channels.user_id, userId))));
   if (key) {
     try {
       await revokeGoogleToken(key);
@@ -566,10 +596,11 @@ export async function disconnectGoogleCalendarFor(userId: string): Promise<void>
   // A key this app cannot use (see appUserConnections.server.ts) is simply forgotten.
   await deleteConnectionKeyForUser(userId, GOOGLE_CALENDAR_ID);
   // Without a connection no overlap can be known any more.
-  const { error } = await db
-    .from("time_blocks")
-    .update({ google_conflict_at: null })
-    .eq("user_id", userId)
-    .not("google_conflict_at", "is", null);
-  if (error) throw error;
+  await asService((tx) =>
+    tx
+      .update(timeBlocks)
+      .set({ google_conflict_at: null })
+      .where(and(eq(timeBlocks.user_id, userId), isNotNull(timeBlocks.google_conflict_at))),
+  );
+  publishBlocksChanged(userId);
 }

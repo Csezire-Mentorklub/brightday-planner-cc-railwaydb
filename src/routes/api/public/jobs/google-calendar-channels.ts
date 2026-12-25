@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
+import { authenticateCronRequest } from "@/lib/cron-auth";
 
 // Called once a day by the scheduler: renews the Google Calendar push channels that
 // expire soon, and creates the ones that are missing.

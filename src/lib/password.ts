@@ -3,8 +3,7 @@
 import type { TranslationKey } from "@/i18n";
 import { isPwnedPassword } from "@/lib/pwned";
 
-// Keep these in step with the Supabase project's password requirements
-// (Authentication → Email: minimum length, lowercase + uppercase + digits).
+// The server checks the same rules (src/lib/auth.server.ts), so they hold for every request.
 export const MIN_PASSWORD_LENGTH = 10;
 
 /** What breaks the password rules, or null when it meets them. */
@@ -32,8 +31,9 @@ export async function newPasswordRefusal(
 /** "set" for accounts made with Google only (no password yet), "change" for email accounts. */
 export type PasswordMode = "set" | "change";
 
-export function passwordMode(providers: unknown): PasswordMode {
-  return Array.isArray(providers) && providers.includes("email") ? "change" : "set";
+/** From the sign-in methods of the account ("credential" is a password). */
+export function passwordMode(providerIds: unknown): PasswordMode {
+  return Array.isArray(providerIds) && providerIds.includes("credential") ? "change" : "set";
 }
 
 export interface PasswordForm {
@@ -52,8 +52,6 @@ export function passwordFormProblem(form: PasswordForm): TranslationKey | null {
   return null;
 }
 
-export type UpdateOutcome = { kind: "needsCode" } | { kind: "error"; keys: TranslationKey[] };
-
 const WEAK_REASON_KEYS: Record<string, TranslationKey> = {
   length: "auth.weakLength",
   characters: "auth.weakCharacters",
@@ -71,26 +69,34 @@ export function weakPasswordKeys(reasons: unknown): TranslationKey[] {
   return keys.length > 0 ? [...new Set(keys)] : ["auth.errWeak"];
 }
 
-/** How to answer an error from saving a new password. */
-export function passwordUpdateOutcome(error: {
+/** What to tell the user about a refusal from the sign-in server (Better Auth error codes). */
+export function authErrorKeys(error: {
   code?: string | undefined;
   reasons?: unknown;
-}): UpdateOutcome {
+}): TranslationKey[] {
   switch (error.code) {
-    case "reauthentication_needed":
-      return { kind: "needsCode" };
-    case "reauthentication_not_valid":
-      return { kind: "error", keys: ["settings.reauthWrong"] };
-    // The server asks for the current password with every change (a Supabase setting).
-    case "current_password_required":
-      return { kind: "error", keys: ["settings.currentMissing"] };
-    case "current_password_mismatch":
-      return { kind: "error", keys: ["settings.currentWrong"] };
-    case "same_password":
-      return { kind: "error", keys: ["settings.passwordSame"] };
-    case "weak_password":
-      return { kind: "error", keys: weakPasswordKeys(error.reasons) };
+    case "INVALID_EMAIL_OR_PASSWORD":
+      return ["auth.errInvalid"];
+    case "EMAIL_NOT_VERIFIED":
+      return ["auth.errNotConfirmed"];
+    case "USER_ALREADY_EXISTS":
+    case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
+      return ["auth.errExists"];
+    case "WEAK_PASSWORD":
+      return weakPasswordKeys(error.reasons);
+    case "PASSWORD_TOO_SHORT":
+      return ["auth.weakLength"];
+    case "PASSWORD_COMPROMISED":
+      return ["auth.weakPwned"];
+    case "PASSWORD_TOO_LONG":
+      return ["auth.errWeak"];
+    // Changing a password: the current one was wrong.
+    case "INVALID_PASSWORD":
+      return ["settings.currentWrong"];
+    case "INVALID_TOKEN":
+    case "TOKEN_EXPIRED":
+      return ["auth.invalidLink"];
     default:
-      return { kind: "error", keys: ["common.errorGeneric"] };
+      return ["common.errorGeneric"];
   }
 }

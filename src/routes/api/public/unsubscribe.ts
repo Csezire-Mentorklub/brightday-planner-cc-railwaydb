@@ -13,13 +13,18 @@ export const Route = createFileRoute("/api/public/unsubscribe")({
         const userId = await verifyUnsubscribeToken(process.env["UNSUBSCRIBE_SECRET"] ?? "", token);
         if (!userId) return Response.json({ ok: false }, { status: 400 });
 
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-        const { error } = await supabaseAdmin
-          .from("profiles")
-          .update({ digest_enabled: false })
-          .eq("id", userId);
-        if (error) {
-          console.error("unsubscribe: could not turn the daily summary off", error.message);
+        const { eq } = await import("drizzle-orm");
+        const { asService } = await import("@/lib/db/client.server");
+        const { profiles } = await import("@/lib/db/schema");
+        try {
+          await asService((tx) =>
+            tx.update(profiles).set({ digest_enabled: false }).where(eq(profiles.id, userId)),
+          );
+        } catch (error) {
+          console.error(
+            "unsubscribe: could not turn the daily summary off",
+            error instanceof Error ? error.message : error,
+          );
           return Response.json({ ok: false }, { status: 500 });
         }
         return Response.json({ ok: true });

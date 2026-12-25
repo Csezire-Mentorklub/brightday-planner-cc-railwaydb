@@ -8,12 +8,12 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { useI18n } from "@/i18n";
-import { supabase } from "@/integrations/supabase/client";
+import { authClient } from "@/lib/auth-client";
 import { shouldClearCache } from "@/lib/session-cache";
 
 function NotFoundComponent() {
@@ -130,27 +130,21 @@ function RootComponent() {
   const router = useRouter();
 
   // The one place that reacts to signing in or out; the sign-in gate does the redirecting.
-  // This listener starts before the database client reads a link's sign-in details, so it
-  // also hears the password recovery event.
+  // The session is watched in every tab (sign-outs elsewhere and expiry included).
+  const session = authClient.useSession();
+  const userId = session.isPending ? undefined : (session.data?.user.id ?? null);
+  const previous = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    let currentUserId: string | null = null;
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      const nextUserId = session?.user.id ?? null;
-      // The sign-out button clears the cache itself; an expired session, a sign-out in
-      // another tab or a different person signing in must not leave the last one's data.
-      if (shouldClearCache(event, currentUserId, nextUserId)) queryClient.clear();
-      currentUserId = nextUserId;
-      // A password reset link signs the visitor in for recovery, wherever it lands.
-      if (event === "PASSWORD_RECOVERY" && router.state.location.pathname !== "/reset-password") {
-        void router.navigate({ to: "/reset-password", replace: true });
-        return;
-      }
-      if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
-      void router.invalidate();
-      if (event !== "SIGNED_OUT") void queryClient.invalidateQueries();
-    });
-    return () => data.subscription.unsubscribe();
-  }, [router, queryClient]);
+    if (userId === undefined) return;
+    const before = previous.current;
+    previous.current = userId;
+    if (before === undefined || before === userId) return;
+    // The sign-out button clears the cache itself; an expired session, a sign-out in
+    // another tab or a different person signing in must not leave the last one's data.
+    if (shouldClearCache(before, userId)) queryClient.clear();
+    void router.invalidate();
+    if (userId !== null) void queryClient.invalidateQueries();
+  }, [userId, router, queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>

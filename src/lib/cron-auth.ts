@@ -1,4 +1,5 @@
-// Checks the bearer secret of the scheduled job calls (pg_cron in Supabase sends it).
+// Checks the bearer secret of the scheduled job calls (the Railway cron services send it,
+// see scripts/trigger-job.ts).
 // CRON_SECRET_PREVIOUS keeps the old secret valid while it is being replaced.
 export async function authenticateCronRequest(request: Request): Promise<Response | null> {
   const currentSecret = process.env["CRON_SECRET"];

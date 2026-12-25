@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  passwordFormProblem,
-  passwordMode,
-  passwordUpdateOutcome,
-  weakPasswordKeys,
-} from "@/lib/password";
+import { authErrorKeys, passwordFormProblem, passwordMode, weakPasswordKeys } from "@/lib/password";
 
 describe("password mode", () => {
   it("lets Google-only accounts set a first password", () => {
@@ -14,8 +9,8 @@ describe("password mode", () => {
   });
 
   it("asks email accounts to change their password", () => {
-    expect(passwordMode(["email"])).toBe("change");
-    expect(passwordMode(["google", "email"])).toBe("change");
+    expect(passwordMode(["credential"])).toBe("change");
+    expect(passwordMode(["google", "credential"])).toBe("change");
   });
 });
 
@@ -49,58 +44,39 @@ describe("password form", () => {
   });
 });
 
-describe("password update errors", () => {
-  it("asks for an emailed code when the server wants a fresh confirmation", () => {
-    expect(passwordUpdateOutcome({ code: "reauthentication_needed" })).toEqual({
-      kind: "needsCode",
-    });
+describe("sign-in server errors", () => {
+  it("explains wrong credentials, an unconfirmed address and a taken address", () => {
+    expect(authErrorKeys({ code: "INVALID_EMAIL_OR_PASSWORD" })).toEqual(["auth.errInvalid"]);
+    expect(authErrorKeys({ code: "EMAIL_NOT_VERIFIED" })).toEqual(["auth.errNotConfirmed"]);
+    expect(authErrorKeys({ code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" })).toEqual([
+      "auth.errExists",
+    ]);
   });
 
-  it("explains a wrong code and a reused password", () => {
-    expect(passwordUpdateOutcome({ code: "reauthentication_not_valid" })).toEqual({
-      kind: "error",
-      keys: ["settings.reauthWrong"],
-    });
-    expect(passwordUpdateOutcome({ code: "same_password" })).toEqual({
-      kind: "error",
-      keys: ["settings.passwordSame"],
-    });
-  });
-
-  it("asks for the current password when the server requires it", () => {
-    expect(passwordUpdateOutcome({ code: "current_password_required" })).toEqual({
-      kind: "error",
-      keys: ["settings.currentMissing"],
-    });
-    expect(passwordUpdateOutcome({ code: "current_password_mismatch" })).toEqual({
-      kind: "error",
-      keys: ["settings.currentWrong"],
-    });
+  it("says when the current password is wrong or the link is no longer valid", () => {
+    expect(authErrorKeys({ code: "INVALID_PASSWORD" })).toEqual(["settings.currentWrong"]);
+    expect(authErrorKeys({ code: "INVALID_TOKEN" })).toEqual(["auth.invalidLink"]);
   });
 
   it("names each reason the server gives for a weak password", () => {
-    expect(passwordUpdateOutcome({ code: "weak_password", reasons: ["pwned"] })).toEqual({
-      kind: "error",
-      keys: ["auth.weakPwned"],
-    });
-    expect(
-      passwordUpdateOutcome({ code: "weak_password", reasons: ["length", "characters"] }),
-    ).toEqual({ kind: "error", keys: ["auth.weakLength", "auth.weakCharacters"] });
+    expect(authErrorKeys({ code: "WEAK_PASSWORD", reasons: ["pwned"] })).toEqual([
+      "auth.weakPwned",
+    ]);
+    expect(authErrorKeys({ code: "WEAK_PASSWORD", reasons: ["length", "characters"] })).toEqual([
+      "auth.weakLength",
+      "auth.weakCharacters",
+    ]);
+    expect(authErrorKeys({ code: "PASSWORD_COMPROMISED" })).toEqual(["auth.weakPwned"]);
+    expect(authErrorKeys({ code: "PASSWORD_TOO_SHORT" })).toEqual(["auth.weakLength"]);
   });
 
   it("uses the general weak password message when no known reason is given", () => {
-    expect(passwordUpdateOutcome({ code: "weak_password" })).toEqual({
-      kind: "error",
-      keys: ["auth.errWeak"],
-    });
+    expect(authErrorKeys({ code: "WEAK_PASSWORD" })).toEqual(["auth.errWeak"]);
     expect(weakPasswordKeys(["something_new"])).toEqual(["auth.errWeak"]);
   });
 
   it("does not call other errors a weak password", () => {
-    expect(passwordUpdateOutcome({ code: "unexpected_failure" })).toEqual({
-      kind: "error",
-      keys: ["common.errorGeneric"],
-    });
-    expect(passwordUpdateOutcome({})).toEqual({ kind: "error", keys: ["common.errorGeneric"] });
+    expect(authErrorKeys({ code: "UNEXPECTED" })).toEqual(["common.errorGeneric"]);
+    expect(authErrorKeys({})).toEqual(["common.errorGeneric"]);
   });
 });

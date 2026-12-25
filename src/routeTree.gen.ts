@@ -19,6 +19,8 @@ import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authen
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
 import { Route as AuthenticatedListsIndexRouteImport } from './routes/_authenticated/lists.index'
 import { Route as AuthenticatedListsListIdRouteImport } from './routes/_authenticated/lists.$listId'
+import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiLiveIndexRouteImport } from './routes/api/live/index'
 import { Route as ApiPublicHealthRouteImport } from './routes/api/public/health'
 import { Route as ApiPublicUnsubscribeRouteImport } from './routes/api/public/unsubscribe'
 import { Route as ApiOauthGoogleReturnRouteImport } from './routes/api/oauth/google/return'
@@ -77,6 +79,16 @@ const AuthenticatedListsListIdRoute =
     path: '/lists/$listId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLiveIndexRoute = ApiLiveIndexRouteImport.update({
+  id: '/api/live/',
+  path: '/api/live/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHealthRoute = ApiPublicHealthRouteImport.update({
   id: '/api/public/health',
   path: '/api/public/health',
@@ -120,9 +132,11 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/lists/$listId': typeof AuthenticatedListsListIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/unsubscribe': typeof ApiPublicUnsubscribeRoute
   '/lists/': typeof AuthenticatedListsIndexRoute
+  '/api/live/': typeof ApiLiveIndexRoute
   '/api/oauth/google/return': typeof ApiOauthGoogleReturnRoute
   '/api/public/google-calendar/push': typeof ApiPublicGoogleCalendarPushRoute
   '/api/public/jobs/daily-summary': typeof ApiPublicJobsDailySummaryRoute
@@ -137,9 +151,11 @@ export interface FileRoutesByTo {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/lists/$listId': typeof AuthenticatedListsListIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/unsubscribe': typeof ApiPublicUnsubscribeRoute
   '/lists': typeof AuthenticatedListsIndexRoute
+  '/api/live': typeof ApiLiveIndexRoute
   '/api/oauth/google/return': typeof ApiOauthGoogleReturnRoute
   '/api/public/google-calendar/push': typeof ApiPublicGoogleCalendarPushRoute
   '/api/public/jobs/daily-summary': typeof ApiPublicJobsDailySummaryRoute
@@ -156,9 +172,11 @@ export interface FileRoutesById {
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/lists/$listId': typeof AuthenticatedListsListIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/public/health': typeof ApiPublicHealthRoute
   '/api/public/unsubscribe': typeof ApiPublicUnsubscribeRoute
   '/_authenticated/lists/': typeof AuthenticatedListsIndexRoute
+  '/api/live/': typeof ApiLiveIndexRoute
   '/api/oauth/google/return': typeof ApiOauthGoogleReturnRoute
   '/api/public/google-calendar/push': typeof ApiPublicGoogleCalendarPushRoute
   '/api/public/jobs/daily-summary': typeof ApiPublicJobsDailySummaryRoute
@@ -175,9 +193,11 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/settings'
     | '/lists/$listId'
+    | '/api/auth/$'
     | '/api/public/health'
     | '/api/public/unsubscribe'
     | '/lists/'
+    | '/api/live/'
     | '/api/oauth/google/return'
     | '/api/public/google-calendar/push'
     | '/api/public/jobs/daily-summary'
@@ -192,9 +212,11 @@ export interface FileRouteTypes {
     | '/notifications'
     | '/settings'
     | '/lists/$listId'
+    | '/api/auth/$'
     | '/api/public/health'
     | '/api/public/unsubscribe'
     | '/lists'
+    | '/api/live'
     | '/api/oauth/google/return'
     | '/api/public/google-calendar/push'
     | '/api/public/jobs/daily-summary'
@@ -210,9 +232,11 @@ export interface FileRouteTypes {
     | '/_authenticated/notifications'
     | '/_authenticated/settings'
     | '/_authenticated/lists/$listId'
+    | '/api/auth/$'
     | '/api/public/health'
     | '/api/public/unsubscribe'
     | '/_authenticated/lists/'
+    | '/api/live/'
     | '/api/oauth/google/return'
     | '/api/public/google-calendar/push'
     | '/api/public/jobs/daily-summary'
@@ -225,8 +249,10 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   UnsubscribeRoute: typeof UnsubscribeRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiPublicHealthRoute: typeof ApiPublicHealthRoute
   ApiPublicUnsubscribeRoute: typeof ApiPublicUnsubscribeRoute
+  ApiLiveIndexRoute: typeof ApiLiveIndexRoute
   ApiOauthGoogleReturnRoute: typeof ApiOauthGoogleReturnRoute
   ApiPublicGoogleCalendarPushRoute: typeof ApiPublicGoogleCalendarPushRoute
   ApiPublicJobsDailySummaryRoute: typeof ApiPublicJobsDailySummaryRoute
@@ -305,6 +331,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedListsListIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/live/': {
+      id: '/api/live/'
+      path: '/api/live'
+      fullPath: '/api/live/'
+      preLoaderRoute: typeof ApiLiveIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/health': {
       id: '/api/public/health'
       path: '/api/public/health'
@@ -375,8 +415,10 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   UnsubscribeRoute: UnsubscribeRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiPublicHealthRoute: ApiPublicHealthRoute,
   ApiPublicUnsubscribeRoute: ApiPublicUnsubscribeRoute,
+  ApiLiveIndexRoute: ApiLiveIndexRoute,
   ApiOauthGoogleReturnRoute: ApiOauthGoogleReturnRoute,
   ApiPublicGoogleCalendarPushRoute: ApiPublicGoogleCalendarPushRoute,
   ApiPublicJobsDailySummaryRoute: ApiPublicJobsDailySummaryRoute,

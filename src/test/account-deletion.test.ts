@@ -4,9 +4,7 @@ import { safeInlineJson } from "@/lib/inline-json";
 
 const mocks = vi.hoisted(() => ({
   disconnect: vi.fn(),
-  deleteUser: vi.fn(),
-  userFrom: vi.fn(),
-  adminFrom: vi.fn(),
+  deleteUserAccount: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-start", () => ({
@@ -18,55 +16,35 @@ vi.mock("@tanstack/react-start", () => ({
     return builder;
   },
 }));
-vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
+vi.mock("@/lib/auth-middleware", () => ({ requireAuth: {} }));
 vi.mock("@/lib/google-calendar.server", () => ({
   disconnectGoogleCalendarFor: mocks.disconnect,
 }));
-vi.mock("@/integrations/supabase/client.server", () => ({
-  supabaseAdmin: {
-    from: mocks.adminFrom,
-    auth: { admin: { deleteUser: mocks.deleteUser } },
-  },
-}));
+vi.mock("@/lib/account.server", () => ({ deleteUserAccount: mocks.deleteUserAccount }));
 
 import { deleteAccount } from "@/lib/account.functions";
 
-type DeleteAccountHandler = (input: {
-  context: { userId: string; supabase: { from: typeof mocks.userFrom } };
-}) => Promise<{ ok: boolean }>;
-
-function successfulDeleteQuery() {
-  return { delete: () => ({ eq: vi.fn().mockResolvedValue({ error: null }) }) };
-}
+type DeleteAccountHandler = (input: { context: { userId: string } }) => Promise<{ ok: boolean }>;
 
 describe("account deletion when Google disconnect fails", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.userFrom.mockImplementation(successfulDeleteQuery);
-    mocks.adminFrom.mockImplementation(successfulDeleteQuery);
-    mocks.deleteUser.mockResolvedValue({ error: null });
-    mocks.disconnect.mockRejectedValue(new Error("Gateway unavailable"));
+    mocks.deleteUserAccount.mockResolvedValue(undefined);
+    mocks.disconnect.mockRejectedValue(new Error("Google unavailable"));
   });
 
-  it("logs the failure, removes local rows and deletes the account", async () => {
+  it("logs the failure and still deletes the account", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const handler = deleteAccount as unknown as DeleteAccountHandler;
     await expect(
-      handler({
-        context: {
-          userId: "00000000-0000-4000-8000-000000000001",
-          supabase: { from: mocks.userFrom },
-        },
-      }),
+      handler({ context: { userId: "00000000-0000-4000-8000-000000000001" } }),
     ).resolves.toEqual({ ok: true });
 
     expect(log).toHaveBeenCalledWith(
       "deleteAccount: disconnecting Google Calendar failed",
       expect.any(Error),
     );
-    expect(mocks.adminFrom).toHaveBeenCalledWith("app_user_connections");
-    expect(mocks.adminFrom).toHaveBeenCalledWith("google_calendar_channels_by_app");
-    expect(mocks.deleteUser).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000001");
+    expect(mocks.deleteUserAccount).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000001");
     log.mockRestore();
   });
 });

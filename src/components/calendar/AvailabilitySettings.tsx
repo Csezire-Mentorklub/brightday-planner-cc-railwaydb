@@ -15,7 +15,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useTodoMutation } from "@/hooks/use-todo-mutation";
 import { useI18n } from "@/i18n";
-import type { Json } from "@/integrations/supabase/types";
+import type { Json } from "@/lib/db/types";
 import { parseAvailability, type Availability, type DayHours } from "@/lib/planner";
 import { profileQuery, updateProfile } from "@/lib/todo-data";
 

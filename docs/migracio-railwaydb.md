@@ -8,6 +8,10 @@ Bunnal megy, az adatbázist és a bejelentkezést egy Railway-en futó, saját
 Tesztváltozat: `brightday-planner-cc-railwaydb` repó. Kiinduló állapot: a
 `brightday-planner-cc` `main` ága, 2026-12-25.
 
+> **Megvalósítva a B) változattal** (sima Railway Postgres, Better Auth), lásd a
+> [Mi történt ténylegesen](#mi-történt-ténylegesen) részt a végén. Az A) változat
+> leírása tervként maradt itt.
+
 Az alkalmazásoldali munka ugyanaz, mint a
 [Railway-tervben](migracio-railway.md) (Bun-szerver, i18n javítás,
 healthcheck, e-mail, ütemezés). Ez a terv csak az adatbázisra vonatkozó
@@ -250,3 +254,59 @@ Források (2026-12-25-i állapot):
 - [Railway: Supabase-sablon](https://railway.com/deploy/supabase-1)
 - [Railway: TanStack Start](https://railway.com/guides/tanstack-start)
 - [Railway: árak](https://docs.railway.com/pricing/plans)
+
+---
+
+## Mi történt ténylegesen
+
+A döntések (2026-12-25): **B) sima Railway Postgres**; belépés **jelszóval és
+Google-lel**; **tiszta lap**, adat nem jön át; a Google Naptár **marad, saját
+OAuth-tal**; ütemezés **Railway cron szolgáltatással**; e-mail **Resenddel, a
+tesztfeladóval**; helyben **beépített adatbázis** (PGlite); **Hobby** csomag.
+
+Az alkalmazásoldali alap a [Railway-terv](migracio-railway.md) munkája
+(Bun-szerver, healthcheck, Resend, leiratkozás, saját Google OAuth, a
+`X-Forwarded-Proto`-javítás). Ezt a `brightday-planner-cc-railway` repóból
+hoztam át. Erre épült:
+
+- **Adatbázis.** A `drizzle/bootstrap.sql` felépíti a Supabase-től örökölt
+  alapokat: a szerepeket (`anon`, `authenticated`, `service_role`), az `auth`
+  sémát, az `auth.users` táblát és az `auth.uid()` függvényt. Így a meglévő
+  migrációk (0000–0010, 0013) változatlanul lefutnak, a sorszintű szabályokkal
+  (RLS) és a jogosultságokkal együtt. A 0011-et és a 0012-t kivettem: ezek csak
+  a Supabase `pg_cron` ütemezését állították be. A saját migrációfuttató
+  (`bun run migrate`) minden fájlt külön tranzakcióban futtat, és az
+  `app_meta.applied_migrations` táblába jegyzi fel.
+- **Belépés.** Better Auth lett, az `auth` sémában (0014-es migráció). Van
+  e-mail-megerősítés, jelszó-visszaállítás linkkel és Google-belépés.
+  Ugyanazok a jelszószabályok érvényesek, a kiszivárgott jelszavakat is
+  kiszűri. A Google-lel regisztrált fiók jelszavát e-mailben küldött linkkel
+  lehet beállítani; a Supabase-féle megerősítő kódra nincs szükség.
+- **Adatelérés.** A böngésző a `supabase-js` helyett szerverfüggvényeket hív
+  (`src/lib/todo-data.functions.ts`). Ezek minden bemenetet ellenőriznek, és
+  minden lekérdezést `asUser`-rel futtatnak: `authenticated` szerepben, az
+  `auth.uid()`-t a felhasználóra állítva. Így az elkülönítést továbbra is az
+  adatbázis RLS-szabályai végzik.
+- **Élő frissítés.** A Realtime helyére a `/api/live` lépett (server-sent
+  events, memóriában). Ehhez **egy példányban** kell futnia a Railway
+  szolgáltatásnak.
+- **Fióktörlés.** Az `auth.users` sor törlésével minden adat vele megy
+  (`ON DELETE CASCADE`).
+- **Tesztek.** A `src/test/db-rls.test.ts` minden migrációt lefuttat egy
+  memóriában futó PGlite-on, és ellenőrzi az elkülönítést. A
+  `src/test/auth.test.ts` a regisztráció, megerősítés, belépés és
+  jelszó-visszaállítás útját nézi meg.
+
+### Menet közben kiderült
+
+- A helyi gépen Resend-kulcs nélkül a megerősítő és a jelszó-visszaállító link
+  a fejlesztői szerver naplójába kerül (csak helyben, a Railway-en soha).
+- Helyben a `http://localhost:8080` címet kell megnyitni, nem a
+  `127.0.0.1`-et, mert a belépés a `SITE_URL`-hez (helyben localhost) köti a
+  sütit és a megbízható címet.
+- A `createServerFn().inputValidator()` elavult, a neve `.validator()` lett.
+- Az `src/test/app-routing.test.tsx` már a munka előtt is hibás volt
+  (`z.string` undefined), és most is az.
+- A postgres.js-kapcsolatot (a Railway Postgres útját) helyben nem próbáltam ki;
+  a tesztek és a fejlesztői szerver a PGlite-ot használják. Az első Railway
+  deploy pre-deploy lépése (`bun run migrate`) ezt meg fogja mutatni.

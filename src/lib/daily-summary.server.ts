@@ -1,4 +1,8 @@
+import { and, asc, eq, gt, lte } from "drizzle-orm";
+
 import type { Lang } from "@/i18n";
+import { asService, getDb } from "@/lib/db/client.server";
+import { lists, profiles, tasks, users } from "@/lib/db/schema";
 import type { DailySummaryProps, SummaryItem } from "@/lib/email-templates/daily-summary";
 import {
   EmailSendError,
@@ -7,7 +11,7 @@ import {
   sendTemplateEmail,
 } from "@/lib/email-templates/send-email";
 import { addDays, isPast, summaryDue } from "@/lib/recurrence";
-import { rollMissed } from "@/lib/recurrence-sync";
+import { rollMissed } from "@/lib/todo-data.server";
 import {
   createUnsubscribeToken,
   unsubscribeApiUrl,
@@ -15,6 +19,14 @@ import {
 } from "@/lib/unsubscribe-token";
 
 const PAGE = 500;
+
+type DigestProfile = {
+  id: string;
+  language: string | null;
+  time_zone: string | null;
+  digest_hour: number;
+  digest_last_sent: string | null;
+};
 /** Upper bound of emails per hourly run; the rest follow in the next run. */
 const MAX_SENDS = 200;
 const PER_SECTION = 15;
@@ -62,31 +74,47 @@ export async function runDailySummaries(now: Date, appUrl: string) {
     result.configError = configError.code;
     return result;
   }
-  const { supabaseAdmin: admin } = await import("@/integrations/supabase/client.server");
-
   async function markSent(userId: string, day: string) {
-    const { error } = await admin
-      .from("profiles")
-      .update({ digest_last_sent: day })
-      .eq("id", userId);
-    if (error) console.error("daily summary: could not record the send", error.message);
+    try {
+      await asService((tx) =>
+        tx.update(profiles).set({ digest_last_sent: day }).where(eq(profiles.id, userId)),
+      );
+    } catch (error) {
+      console.error(
+        "daily summary: could not record the send",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  /** The address to send to; only the database owner may read the sign-in table. */
+  async function emailOf(userId: string): Promise<string | null> {
+    const db = await getDb();
+    const [row] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+    return row?.email ?? null;
   }
 
   let lastId: string | null = null;
   pages: for (;;) {
-    let query = admin
-      .from("profiles")
-      .select("id, language, time_zone, digest_hour, digest_last_sent")
-      .eq("digest_enabled", true)
-      .order("id")
-      .limit(PAGE);
-    if (lastId) query = query.gt("id", lastId);
-    const { data: profiles, error } = await query;
-    if (error) throw error;
-    if (profiles.length === 0) break;
-    lastId = profiles[profiles.length - 1]?.id ?? null;
+    const after: string | null = lastId;
+    const page: DigestProfile[] = await asService((tx) =>
+      tx
+        .select({
+          id: profiles.id,
+          language: profiles.language,
+          time_zone: profiles.time_zone,
+          digest_hour: profiles.digest_hour,
+          digest_last_sent: profiles.digest_last_sent,
+        })
+        .from(profiles)
+        .where(and(eq(profiles.digest_enabled, true), after ? gt(profiles.id, after) : undefined))
+        .orderBy(asc(profiles.id))
+        .limit(PAGE),
+    );
+    if (page.length === 0) break;
+    lastId = page[page.length - 1]?.id ?? null;
 
-    for (const profile of profiles) {
+    for (const profile of page) {
       const clock = summaryDue(profile, now);
       if (!clock) continue;
       if (result.sent >= MAX_SENDS) break pages;
@@ -94,29 +122,40 @@ export async function runDailySummaries(now: Date, appUrl: string) {
 
       try {
         // Repeating tasks first, so missed occurrences are not reported as overdue.
-        await rollMissed(admin, clock, profile.id);
+        await asService((tx) => rollMissed(tx, clock, profile.id));
 
-        const { data: tasks, error: tasksError } = await admin
-          .from("tasks")
-          .select("id, title, deadline_date, deadline_time, lists(name)")
-          .eq("user_id", profile.id)
-          .eq("completed", false)
-          .lte("deadline_date", addDays(clock.today, 7))
-          .order("deadline_date")
-          .order("id")
-          .limit(300);
-        if (tasksError) throw tasksError;
+        const due = await asService((tx) =>
+          tx
+            .select({
+              id: tasks.id,
+              title: tasks.title,
+              deadline_date: tasks.deadline_date,
+              deadline_time: tasks.deadline_time,
+              list: lists.name,
+            })
+            .from(tasks)
+            .innerJoin(lists, eq(tasks.list_id, lists.id))
+            .where(
+              and(
+                eq(tasks.user_id, profile.id),
+                eq(tasks.completed, false),
+                lte(tasks.deadline_date, addDays(clock.today, 7)),
+              ),
+            )
+            .orderBy(asc(tasks.deadline_date), asc(tasks.id))
+            .limit(300),
+        );
 
         const lang: Lang = profile.language === "en" ? "en" : "hu";
         const overdue: SummaryItem[] = [];
         const today: SummaryItem[] = [];
         const upcoming: SummaryItem[] = [];
-        for (const task of tasks) {
+        for (const task of due) {
           if (!task.deadline_date) continue;
           const item: SummaryItem = {
             title: task.title,
             when: formatWhen(lang, task.deadline_date, task.deadline_time),
-            list: task.lists.name,
+            list: task.list,
           };
           if (isPast(task, clock)) overdue.push(item);
           else if (task.deadline_date === clock.today) today.push(item);
@@ -129,8 +168,7 @@ export async function runDailySummaries(now: Date, appUrl: string) {
           continue;
         }
 
-        const { data: account } = await admin.auth.admin.getUserById(profile.id);
-        const email = account.user?.email;
+        const email = await emailOf(profile.id);
         if (!email) {
           await markSent(profile.id, clock.today);
           continue;
@@ -187,7 +225,7 @@ export async function runDailySummaries(now: Date, appUrl: string) {
         }
       }
     }
-    if (profiles.length < PAGE) break;
+    if (page.length < PAGE) break;
   }
   return result;
 }

@@ -236,6 +236,18 @@ export const hu: Dictionary = {
     "Azért kapod ezt a levelet, mert a Teendők beállításaiban be van kapcsolva a napi összefoglaló.",
   "email.unsubscribe": "Napi összefoglaló leállítása",
 
+  "authEmail.verifySubject": "Erősítsd meg az e-mail-címed a Teendőkben",
+  "authEmail.verifyHeading": "Erősítsd meg az e-mail-címed",
+  "authEmail.verifyLead":
+    "Koppints a gombra, hogy megerősítsd a címed, és elkészüljön a Teendők-fiókod.",
+  "authEmail.verifyButton": "Megerősítem a címem",
+  "authEmail.resetSubject": "Új Teendők-jelszó beállítása",
+  "authEmail.resetHeading": "Új jelszó beállítása",
+  "authEmail.resetLead": "Koppints a gombra, és válassz új jelszót a Teendők-fiókodhoz.",
+  "authEmail.resetButton": "Új jelszót választok",
+  "authEmail.expires": "A link egyszer használható, egy óráig érvényes.",
+  "authEmail.notYou": "Ha nem te kérted, hagyd figyelmen kívül ezt a levelet: semmi nem változik.",
+
   "unsubscribe.title": "Napi összefoglaló leállítása",
   "unsubscribe.text":
     "Többé nem kapod meg a napi összefoglaló levelet. A beállításokban bármikor újra bekapcsolhatod.",
@@ -331,21 +343,16 @@ export const hu: Dictionary = {
   "settings.googleUnavailable": "A Google Naptár most nem érhető el.",
   "settings.password": "Jelszó",
   "settings.passwordSetHelp":
-    "Google-fiókkal léptél be, így lehet, hogy még nincs jelszavad. Állíts be egyet, hogy az e-mail-címeddel és jelszóval is be tudj lépni.",
+    "Google-fiókkal léptél be, így még nincs jelszavad. E-mailben küldünk egy linket: azzal választhatsz jelszót, és utána az e-mail-címeddel is beléphetsz.",
   "settings.passwordChangeHelp": "Itt módosíthatod a jelszót, amellyel az e-mail-címeddel belépsz.",
   "settings.currentPassword": "Jelenlegi jelszó",
   "settings.confirmPassword": "Új jelszó még egyszer",
-  "settings.passwordSetBtn": "Jelszó beállítása",
+  "settings.passwordSetBtn": "Kérem a linket",
   "settings.passwordChangeBtn": "Jelszó módosítása",
   "settings.currentMissing": "Add meg a jelenlegi jelszavad.",
   "settings.currentWrong": "A jelenlegi jelszó nem jó.",
   "settings.passwordMismatch": "A két új jelszó nem egyezik.",
   "settings.passwordSame": "Az új jelszó legyen más, mint a mostani.",
-  "settings.passwordSaved":
-    "A jelszó elmentve. Mostantól az e-mail-címeddel és ezzel a jelszóval is beléphetsz.",
-  "settings.reauthHelp":
-    "A biztonságod érdekében e-mailben küldtünk egy megerősítő kódot. Add meg, és elmentjük az új jelszót.",
-  "settings.reauthCode": "Megerősítő kód",
-  "settings.reauthBtn": "Megerősítés és mentés",
-  "settings.reauthWrong": "Ez a kód hibás vagy lejárt. Mentsd újra, és kérj új kódot.",
+  "settings.passwordLinkSent":
+    "Elküldtük. Nyisd meg a(z) {email} címre küldött levélben a linket, és válassz jelszót.",
 };

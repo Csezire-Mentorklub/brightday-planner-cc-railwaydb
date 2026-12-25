@@ -65,10 +65,7 @@ async function respond(request: Request, env: unknown, ctx: unknown): Promise<Re
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     // Every response, error pages included, carries the security headers.
-    const headers = securityHeaders({
-      supabaseUrl: process.env["SUPABASE_URL"],
-      dev: import.meta.env.DEV,
-    });
+    const headers = securityHeaders({ dev: import.meta.env.DEV });
     return withSecurityHeaders(await respond(request, env, ctx), headers);
   },
 };

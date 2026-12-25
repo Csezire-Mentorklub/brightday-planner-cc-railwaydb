@@ -8,10 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useI18n } from "@/i18n";
-import { supabase } from "@/integrations/supabase/client";
-import { MIN_PASSWORD_LENGTH, newPasswordRefusal, passwordUpdateOutcome } from "@/lib/password";
+import { authClient } from "@/lib/auth-client";
+import { authErrorKeys, MIN_PASSWORD_LENGTH, newPasswordRefusal } from "@/lib/password";
 
+// The emailed link goes through /api/auth/reset-password/<token>, which checks it and comes
+// back here with ?token=… (or ?error=INVALID_TOKEN).
 export const Route = createFileRoute("/reset-password")({
+  validateSearch: (s: Record<string, unknown>): { token?: string } =>
+    typeof s["token"] === "string" && !s["error"] ? { token: s["token"] } : {},
   head: () => ({
     meta: [
       { title: "Set a new password — Teendők" },
@@ -29,22 +33,15 @@ export const Route = createFileRoute("/reset-password")({
 function ResetPassword() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const { token } = Route.useSearch();
   const [state, setState] = useState<"checking" | "ready" | "invalid">("checking");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The emailed link signs the visitor in with a recovery session.
   useEffect(() => {
-    const fromLink = window.location.hash.includes("type=recovery");
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" || (fromLink && session)) setState("ready");
-    });
-    void supabase.auth.getSession().then(({ data: s }) => {
-      setState((current) => (current === "ready" ? current : s.session ? "ready" : "invalid"));
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
+    setState(token ? "ready" : "invalid");
+  }, [token]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -55,19 +52,23 @@ function ResetPassword() {
       setBusy(false);
       return setError(t(refusal));
     }
-    const { error: err } = await supabase.auth.updateUser({ password });
+    const { error: err } = await authClient.resetPassword({
+      newPassword: password,
+      token: token ?? "",
+    });
     setBusy(false);
     if (err) {
-      const outcome = passwordUpdateOutcome(err);
       console.warn("Password not saved:", err.code ?? err.status);
+      if (err.code === "INVALID_TOKEN") return setState("invalid");
       return setError(
-        outcome.kind === "error"
-          ? outcome.keys.map((key) => t(key)).join(" ")
-          : t("common.errorGeneric"),
+        authErrorKeys(err)
+          .map((key) => t(key))
+          .join(" "),
       );
     }
+    // Every session ends with a reset: sign in with the new password.
     toast.success(t("auth.passwordUpdated"));
-    await navigate({ to: "/lists", replace: true });
+    await navigate({ to: "/auth", replace: true });
   }
 
   return (

@@ -22,7 +22,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { useTodoMutation } from "@/hooks/use-todo-mutation";
 import { useI18n, type Lang } from "@/i18n";
-import { supabase } from "@/integrations/supabase/client";
+import { authClient } from "@/lib/auth-client";
 import { deleteAccount } from "@/lib/account.functions";
 import { profileQuery, saveLanguage, updateProfile } from "@/lib/todo-data";
 import { cn } from "@/lib/utils";
@@ -33,7 +33,10 @@ export const Route = createFileRoute("/_authenticated/settings")({
       { title: "Settings — Teendők" },
       { name: "description", content: "Change the language, reminders or your Teendők account." },
       { property: "og:title", content: "Settings — Teendők" },
-      { property: "og:description", content: "Change the language, reminders or your Teendők account." },
+      {
+        property: "og:description",
+        content: "Change the language, reminders or your Teendők account.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex" },
@@ -146,7 +149,7 @@ function SettingsPage() {
   async function clearSession() {
     await queryClient.cancelQueries();
     queryClient.clear();
-    await supabase.auth.signOut();
+    await authClient.signOut();
   }
 
   async function signOut() {
@@ -165,7 +168,8 @@ function SettingsPage() {
       await removeAccount();
       await queryClient.cancelQueries();
       queryClient.clear();
-      await supabase.auth.signOut({ scope: "local" });
+      // The account's sessions went with it; this only refreshes the page's own state.
+      await authClient.signOut().catch(() => undefined);
       toast.success(t("settings.deleted"));
       await navigate({ to: "/", replace: true });
     } catch (error) {

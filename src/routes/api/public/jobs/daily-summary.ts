@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
+import { authenticateCronRequest } from "@/lib/cron-auth";
 
 // Where the email's links lead: SITE_URL, e.g. https://brightday.up.railway.app. The request's
 // own host is named by the caller, so it is used only for a local test run.

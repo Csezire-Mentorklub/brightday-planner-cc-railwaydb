@@ -1,14 +1,15 @@
-import type { ComponentType } from 'react'
+import type { ComponentType } from "react";
 
-import { template as dailySummary } from './daily-summary'
+import { template as authLink } from "./auth-link";
+import { template as dailySummary } from "./daily-summary";
 
 export interface TemplateEntry {
-  component: ComponentType<any>
-  subject: string | ((data: Record<string, any>) => string)
-  displayName?: string
-  previewData?: Record<string, any>
+  component: ComponentType<any>;
+  subject: string | ((data: Record<string, any>) => string);
+  displayName?: string;
+  previewData?: Record<string, any>;
   /** Fixed recipient — overrides caller-provided recipientEmail when set. */
-  to?: string
+  to?: string;
 }
 
 /**
@@ -20,5 +21,6 @@ export interface TemplateEntry {
  *   // then add to TEMPLATES: 'welcome': welcomeTemplate
  */
 export const TEMPLATES: Record<string, TemplateEntry> = {
-  'daily-summary': dailySummary,
-}
+  "auth-link": authLink,
+  "daily-summary": dailySummary,
+};
