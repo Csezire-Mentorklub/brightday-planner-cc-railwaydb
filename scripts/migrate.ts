@@ -15,7 +15,7 @@ if (!url) {
 const connection = await connectPostgres(url);
 try {
   await runMigrations(connection.migrationTarget, await readMigrationFiles(), (line) =>
-    console.log(`migrate: ${line}`),
+    console.log(line),
   );
   console.log("migrate: the database is up to date.");
 } catch (error) {

@@ -22,7 +22,7 @@ type Connection = { db: Db; migrationTarget: MigrationTarget; close(): Promise<v
 
 let connection: Promise<Connection> | undefined;
 
-async function connectPostgres(url: string): Promise<Connection> {
+export async function connectPostgres(url: string): Promise<Connection> {
   const { default: postgres } = await import("postgres");
   const { drizzle } = await import("drizzle-orm/postgres-js");
   const client = postgres(url, {
