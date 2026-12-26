@@ -320,6 +320,13 @@ hoztam át. Erre épült:
   címére kézbesít. Mások regisztrációjához saját domaint kell hitelesíteni a
   Resendben, és az `EMAIL_FROM`-ot arra átírni.
 
+- A cron szolgáltatások `CRON_SECRET` hivatkozásában az alkalmazás
+  **szolgáltatásának neve** áll, nem a domain eleje. Egy nem létező névre
+  mutató hivatkozás üres értéket ad (`JOB_URL and CRON_SECRET must be set`).
+  Ezért a hivatkozást a Railway felkínált listájából érdemes választani.
+  Egy elírt `JOB_URL` cím esetén a Railway rétege felel: `404 Application
+  not found`.
+
 ### Az élő beállítás (2026-12-26)
 
 - Railway-projekt a `brightday-planner-cc-railwaydb` repóból, cím:
