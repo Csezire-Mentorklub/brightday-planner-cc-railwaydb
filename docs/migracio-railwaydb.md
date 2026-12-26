@@ -307,6 +307,31 @@ hoztam át. Erre épült:
 - A `createServerFn().inputValidator()` elavult, a neve `.validator()` lett.
 - Az `src/test/app-routing.test.tsx` már a munka előtt is hibás volt
   (`z.string` undefined), és most is az.
-- A postgres.js-kapcsolatot (a Railway Postgres útját) helyben nem próbáltam ki;
-  a tesztek és a fejlesztői szerver a PGlite-ot használják. Az első Railway
-  deploy pre-deploy lépése (`bun run migrate`) ezt meg fogja mutatni.
+- Az első Railway-telepítésnél a `bun run migrate` elhasalt: a
+  `connectPostgres` nem volt exportálva, és a típusellenőrzés nem nézte a
+  `scripts/` mappát. Ma már nézi.
+- Az első regisztráció a Railway-en hibát adott (`Received an instance of
+  Date`). A Drizzle a postgres.js-kapcsolaton változatlanul küldi az
+  időbélyegeket, a Better Auth pedig `Date`-et ad; a közvetlen PGlite ezt
+  elnyelte. A `timestamptz` oszlop most szöveggé alakítja. Azóta az
+  adatbázis-tesztek postgres.js-en át, Postgres-protokollon érik el a PGlite-ot
+  (`@electric-sql/pglite-socket`), vagyis ugyanazon az úton, mint a Railway-en.
+- A Resend tesztfeladója (`onboarding@resend.dev`) csak a Resend-fiók saját
+  címére kézbesít. Mások regisztrációjához saját domaint kell hitelesíteni a
+  Resendben, és az `EMAIL_FROM`-ot arra átírni.
+
+### Az élő beállítás (2026-12-26)
+
+- Railway-projekt a `brightday-planner-cc-railwaydb` repóból, cím:
+  `https://brightday-planner-cc-railway-rw.up.railway.app`.
+- `Postgres` szolgáltatás; az alkalmazás `DATABASE_URL`-je hivatkozás rá.
+- Az alkalmazás szolgáltatása: pre-deploy `bun run migrate`, healthcheck
+  `/api/public/health`, 1 példány.
+- Két cron szolgáltatás ugyanabból a repóból (`bun run trigger-job`):
+  `cron-daily-summary` (`0 * * * *`) és `cron-google-channels`
+  (`30 3 * * *`), a `CRON_SECRET` hivatkozással az alkalmazás változójára.
+- Saját Google OAuth-kliens (`brightday-railwaydb`) a belépéshez és a
+  naptárhoz, a fenti cím és a localhost visszatérési címeivel.
+- Resend: saját API-kulcs, tesztfeladóval.
+- Kipróbálva élesben: e-mailes regisztráció és megerősítés, Google-belépés,
+  Google Naptár összekapcsolása.
